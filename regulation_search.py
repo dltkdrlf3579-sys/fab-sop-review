@@ -61,8 +61,15 @@ class RegulationSearch:
                 if item["source"] == guide_source and sheet_header in excluded_headers:
                     continue
                 num = len(self.records) + 1
-                self.records[num] = {"ref": f"E{num}", "id": item["id"], "source": item["source"],
-                                     "page": item.get("page"), "text": body}
+                record = {"ref": f"E{num}", "id": item["id"], "source": item["source"],
+                          "page": item.get("page"), "text": body, "document_type": item["document_type"]}
+                locator = item.get("source_locator")
+                if isinstance(locator, str) and locator.startswith("office_resource_") and "::" in locator:
+                    record["origin"] = "첨부 자료"
+                for field in ("applies_to_sites", "applies_to_work_scopes"):
+                    if item.get(field):
+                        record[field] = item[field]
+                self.records[num] = record
                 if item["source"] == guide_source and item.get("structured_record") and (
                         f"자료 시트: {guide_sheet}" in body.splitlines()):
                     has_guide = True

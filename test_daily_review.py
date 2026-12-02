@@ -83,7 +83,9 @@ class DailyReviewTest(unittest.TestCase):
         def step(term):
             return {"SOP제목": "", "주작업명": "", "하위작업내용": term}
         records = [item("other-guide", "gamma"), item("matched-guide", "alpha"),
-                   item("matched-rule", "beta", rule=True)]
+                   dict(item("matched-rule", "beta", rule=True),
+                        source_locator="office_resource_a12::xl/worksheets/sheet1.xml#row=2",
+                        applies_to_work_scopes=["scope-X"], applies_to_sites=["site-Z"])]
         records.append(dict(item("different-sheet", "beta"), text="자료 시트: OTHER\nbeta"))
         records.append(dict(item("shared-appendix", "delta"), text="자료 시트: APPENDIX\ndelta"))
         records.extend(item(str(i), "alpha", rule=True) for i in range(32))
@@ -95,6 +97,12 @@ class DailyReviewTest(unittest.TestCase):
             self.assertEqual(len(search.evidence(step("alpha"))), 2)
             self.assertEqual(search.evidence(step("alpha"))[0]["id"], "matched-guide")
             self.assertEqual([r["id"] for r in search.evidence(step("beta"))], ["matched-rule"])
+            appendix = search.evidence(step("beta"))[0]
+            self.assertEqual((appendix["origin"], appendix["document_type"], appendix["applies_to_work_scopes"],
+                              appendix["applies_to_sites"]), ("첨부 자료", "rule", ["scope-X"], ["site-Z"]))
+            main = search.evidence(step("gamma"))[0]
+            self.assertNotIn("origin", main)
+            self.assertNotIn("applies_to_work_scopes", main)
             self.assertEqual([r["id"] for r in search.evidence(step("delta"))], ["shared-appendix"])
             mixed = dict(step("1. beta 2) beta"), SOP제목="gamma")
             self.assertEqual(search.evidence(mixed)[0]["id"], "matched-rule")
