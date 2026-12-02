@@ -232,9 +232,9 @@ def run_reviews(documents, store, config, base, counts):
     workers = settings.getint("max_concurrent_requests", fallback=50)
     if not 1 <= workers <= 50:
         raise ValueError("max_concurrent_requests는 1~50 사이여야 합니다.")
-    retry_workers = settings.getint("max_retry_workers", fallback=10)
-    if not 1 <= retry_workers <= 10:
-        raise ValueError("max_retry_workers는 1~10 사이여야 합니다.")
+    retry_workers = settings.getint("max_retry_workers", fallback=40)
+    if not 1 <= retry_workers <= 40:
+        raise ValueError("max_retry_workers는 1~40 사이여야 합니다.")
     evidence_limit = min(20, settings.getint("max_evidence_items", fallback=20))
     char_limit = settings.getint("max_input_chars")
     total = len(documents)

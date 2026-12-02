@@ -241,7 +241,7 @@ class DailyReviewTest(unittest.TestCase):
         docs = {(sop, "1"): [
             {"SOP제목": sop, "주작업명": "work", "주작업순번": "1", "하위작업순번": str(i),
              "하위작업내용": f"row {i}"} for i in range(1, size + 1)
-        ] for sop, size in (("retry-doc", 11), ("normal-doc", 50))}
+        ] for sop, size in (("retry-doc", 41), ("normal-doc", 50))}
         cfg = read_config(HERE / "config.example.ini")
         cfg["llm"].update({"model_name": "fixture", "base_url": "https://fixture.invalid"})
         store = Mock()
@@ -251,6 +251,9 @@ class DailyReviewTest(unittest.TestCase):
         store.save.return_value = "검토 완료"
         search = Mock(index_hash="idx")
         search.evidence.return_value = [{"ref":"E1", "id":"1", "source":"fixture", "text":"ground", "page":1}]
+        self.assertEqual(cfg["review"].getint("max_retry_workers"), 40)
+        cfg.remove_option("review", "max_retry_workers")  # Exercise the default in older installations.
+        in_flight = set()
         lock, saturated = Lock(), Event()
         active, calls, saves = Counter(), Counter(), Counter()
         def respond(url, **kwargs):
@@ -258,12 +261,14 @@ class DailyReviewTest(unittest.TestCase):
             sop, step = body["rows"][0]["SOP제목"], body["target_step"]
             lane = current_thread().name.split("_")[0]
             with lock:
+                self.assertNotIn((sop, step), in_flight)
+                in_flight.add((sop, step))
                 calls[sop, step] += 1
                 attempt = calls[sop, step]
                 active[lane] += 1
                 self.assertLessEqual(active["first"], 50)
-                self.assertLessEqual(active["retry"], 10)
-                if active["first"] == 50 and active["retry"] == 10:
+                self.assertLessEqual(active["retry"], 40)
+                if active["first"] == 50 and active["retry"] == 40:
                     saturated.set()
             try:
                 if sop == "retry-doc" and attempt == 1:
@@ -281,6 +286,7 @@ class DailyReviewTest(unittest.TestCase):
             finally:
                 with lock:
                     active[lane] -= 1
+                    in_flight.remove((sop, step))
         with (patch("run_daily.RegulationSearch", return_value=search),
               patch("run_daily.requests.post", side_effect=respond), patch("run_daily.retry_delay", return_value=0),
               redirect_stdout(StringIO()), redirect_stderr(StringIO())):
@@ -294,6 +300,7 @@ class DailyReviewTest(unittest.TestCase):
             if sop == "retry-doc" and step == 1:
                 self.assertEqual(result["findings"][0][2], "확인해 주세요.")
             saves[sop, step] += 1
+        self.assertEqual(len(saves), 91)
         self.assertEqual(saves, dict.fromkeys(calls, 1))
         self.assertTrue(all(calls["normal-doc", i] == 1 for i in range(1,51)))
 
