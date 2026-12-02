@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import requests
 from run_daily import (HERE, RetryableReviewError, load_llm_settings, main, request_review,
-                       retry_after_seconds, retry_delay, run_reviews, waiting)
+                       retry_after_seconds, retry_delay, review_step, run_reviews, waiting)
 from notifications import deliver_pending
 from regulation_search import RegulationSearch, words
 from fab_batch import read_config
@@ -21,6 +21,24 @@ from result_store import ReviewStore, relation
 
 
 class DailyReviewTest(unittest.TestCase):
+    def test_author_message_endings_and_verbatim_quote(self):
+        quote = "작업 전에 확인할 것."
+        evidence = [{"ref": "E1", "text": quote, "id": "x", "source": "rule", "page": 1}]
+        def review(message):
+            item = {"step": 1, "kind": "확인 요청", "ref": "E1", "quote": quote, "message": message}
+            with patch("run_daily.request_review", return_value={"status": "complete", "findings": [item]}):
+                return review_step({}, "prompt", "{}", [{}], 1, evidence)[0]
+
+        for message in ("0.1 kPa의 적용 범위를 명시해 주세요.", "기준이 필요합니다. 절차를 확인하십시오.",
+                        "Rev. 2에 적용됩니다."):
+            with self.subTest(message=message):
+                finding = review(message)
+                self.assertEqual((finding[2], finding[-1]), (message, quote))
+        for message in ("작업 전에 확인한다.", "보완 필요함", "확인이 필요하다. 기준을 명시해 주세요.",
+                        "확인 필요함\n대상을 명시해 주세요.", "문제가 아니다. 확인해 주세요.", "대상이다.확인해 주세요."):
+            with self.subTest(message=message), self.assertRaises(RetryableReviewError):
+                review(message)
+
     def test_existing_config_without_example_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -224,7 +242,7 @@ class DailyReviewTest(unittest.TestCase):
         store.save_step.side_effect = lambda sop, key, step, result: result
         store.save.return_value = "검토 완료"
         search = Mock(index_hash="idx")
-        search.evidence.return_value = [{"ref":"E1", "id":"1", "source":"fixture", "text":"ground"}]
+        search.evidence.return_value = [{"ref":"E1", "id":"1", "source":"fixture", "text":"ground", "page":1}]
         lock, saturated = Lock(), Event()
         active, calls, saves = Counter(), Counter(), Counter()
         def respond(url, **kwargs):
@@ -244,9 +262,10 @@ class DailyReviewTest(unittest.TestCase):
                     raise requests.ReadTimeout("fixture timeout")
                 self.assertTrue(saturated.wait(10))
                 findings = []
-                if sop == "retry-doc" and step == 1 and attempt < 5:
+                if sop == "retry-doc" and step == 1 and attempt <= 5:
                     findings = [{"step":2 if attempt == 2 else 1, "ref":"E1", "kind":"확인 요청",
-                                 "quote":"ground" if attempt == 2 else "incorrect", "message":"확인해 주세요."}]
+                                 "quote":"incorrect" if attempt == 3 else "ground",
+                                 "message":"확인이 필요하다. 확인해 주세요." if attempt == 4 else "확인해 주세요."}]
                 response = Mock(status_code=200)
                 response.json.return_value = {"choices":[{"message":{"content":
                     json.dumps({"status":"complete", "findings":findings})}}]}
@@ -263,7 +282,9 @@ class DailyReviewTest(unittest.TestCase):
         self.assertEqual(counts["검토 완료"], 2)
         self.assertEqual(calls["retry-doc", 1], 5)
         for call in store.save_step.call_args_list:
-            sop, _, step, _ = call.args
+            sop, _, step, result = call.args
+            if sop == "retry-doc" and step == 1:
+                self.assertEqual(result["findings"][0][2], "확인해 주세요.")
             saves[sop, step] += 1
         self.assertEqual(saves, dict.fromkeys(calls, 1))
         self.assertTrue(all(calls["normal-doc", i] == 1 for i in range(1,51)))
@@ -329,7 +350,7 @@ class DailyReviewTest(unittest.TestCase):
             payload = json.loads(kwargs["json"]["messages"][1]["content"])
             calls.append(payload)
             evidence = payload["evidence"][0]
-            findings = [{"step": 1, "kind": "보완 요청", "message": "준비 항목 확인",
+            findings = [{"step": 1, "kind": "보완 요청", "message": "준비 항목을 확인해 주세요.",
                          "ref": evidence["ref"], "quote": "틀린 인용" if len(calls) == 1 else "준비 항목"}]
             if len(calls) == 3:
                 findings = []

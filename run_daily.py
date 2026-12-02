@@ -11,10 +11,12 @@ from itertools import count
 import json
 from pathlib import Path
 from random import uniform
+import re
 import sys
 from threading import Event, Thread
 from time import monotonic, sleep, time
 from uuid import uuid4
+import unicodedata
 
 import requests
 
@@ -141,6 +143,19 @@ def request_review(settings, prompt, payload):
         raise RetryableReviewError("사내 AI 응답 형식 오류") from exc
 
 
+def polite_message(message):
+    """Check the specified sentence endings; periods inside technical tokens are common."""
+    # Split Korean sentence-final periods even when the next sentence has no space.
+    parts = re.split(r"""(?<=[가-힣)"'’”）])\.+|[。!?！？…\r\n]+""", message)
+    sentences = [part.strip() for part in parts if part.strip()]
+    # 합니다, 입니다, 됩니다 and 있습니다 all end in the same decomposed ㅂ니다.
+    formal = "\u11b8" + unicodedata.normalize("NFD", "니다")
+    return bool(sentences) and all(
+        sentence.endswith(("세요", "십시오")) or unicodedata.normalize("NFD", sentence).endswith(formal)
+        for sentence in sentences
+    )
+
+
 def validate(result, rows, evidence):
     if not isinstance(result, dict) or result.get("status") not in ("complete", "held"):
         raise ValueError("검토 상태 누락")
@@ -157,6 +172,8 @@ def validate(result, rows, evidence):
             raise ValueError("존재하지 않는 작업행")
         if item["kind"] not in ("보완 요청", "확인 요청") or not isinstance(item["message"], str) or not item["message"].strip():
             raise ValueError("지적 형식 오류")
+        if not polite_message(item["message"]):
+            raise ValueError("작성자 안내문에 존댓말로 끝나지 않은 문장이 있습니다.")
         ref = sources.get(item["ref"])
         if not isinstance(item["quote"], str):
             raise ValueError("근거 원문 인용 누락")
